@@ -1,3 +1,22 @@
+# 0.4.9
+
+- **Fix the app-exit SIGABRT during pending-job drains**: `DLRT_GetFfiCallbackMetadata`
+  FATALs once the Dart VM begins teardown (`IsolateCreationEnabled` goes false
+  before `WaitForIsolateShutdown` returns), so an isolate-backend worker still
+  draining up to 100k queued promise reactions — each entering an FFI
+  trampoline through `qjs_bytes_dispatch` — aborts the process when the host
+  closes while such a drain is in flight. The bridge now carries a
+  process-global `g_drain_stop` atomic checked by BOTH
+  `qjs_execute_pending_jobs*` loops per job: `qjs_request_drain_stop()` makes
+  the drain return early (remaining jobs stay pending and are freed by
+  `close()`), `qjs_clear_drain_stop()` resumes normal draining, and
+  `qjs_drain_stop_requested()` reports the state. The Dart side binds the
+  exports instance-consistently (`QuickjsFfi.hasDrainStop/requestDrainStop/
+  clearDrainStop/drainStopRequested`) so pre-flag bridges degrade to no-ops
+  instead of silently decoupling the flag. Verified by a dispose-mid-drain
+  regression (js_widget_runtime `js_isolate_shutdown_drain_race_test.dart`,
+  validated red without the flag) and this repo's `test/drain_stop_test.dart`
+  (4 tests, all red against a pre-flag bridge).
 # 0.4.8
 
 - **Fix the ubuntu CI isolate flake (silent `undefined` evals)**: the Dart

@@ -34,6 +34,37 @@ static HostCallback g_callbacks[MAX_HOST_FNS];
  * is atomic to avoid a data race on concurrent registration. */
 static int g_callback_count = 0;
 
+/* ── Cooperative drain stop ──────────────────────────────────────────
+ * Process-global one-way flag, set by the embedding app when it begins
+ * shutting an engine down (js_widget_runtime's isolate-backend dispose).
+ * The QuickJS worker isolate processes commands SEQUENTIALLY, so a
+ * 'shutdown' message cannot be dequeued while a pending-job drain is
+ * running — and a drain can execute up to 100k promise reactions, each
+ * potentially entering a host-callback trampoline. At app exit the Dart
+ * VM tears down its FFI-callback machinery BEFORE all isolates have
+ * exited (Dart::Cleanup → WaitForIsolateShutdown; the root isolate is
+ * already gone), and from that moment ANY trampoline entry FATALs in
+ * DLRT_GetFfiCallbackMetadata ("GetFfiCallbackMetadata called after
+ * shutdown") — SIGABRT on the worker thread. Both job-drain loops below
+ * therefore check this flag per job and return early, leaving the
+ * remaining jobs pending (close() frees them): the worker stops touching
+ * Dart receivers within one job of dispose() instead of seconds later.
+ * Cleared by the caller once the shutdown handshake resolves so other
+ * (live) engines keep draining. */
+static int g_drain_stop = 0;
+
+void qjs_request_drain_stop(void) {
+    __atomic_store_n(&g_drain_stop, 1, __ATOMIC_RELEASE);
+}
+
+void qjs_clear_drain_stop(void) {
+    __atomic_store_n(&g_drain_stop, 0, __ATOMIC_RELEASE);
+}
+
+int qjs_drain_stop_requested(void) {
+    return __atomic_load_n(&g_drain_stop, __ATOMIC_ACQUIRE);
+}
+
 /* ── Dispatch: the single C function all registered host fns call ──── */
 
 /* Re-anchor QuickJS's stack limit to the CURRENT thread before any JS
@@ -208,6 +239,9 @@ int qjs_execute_pending_jobs(JSContext* ctx) {
     int executed = 0;
     for (;;) {
         JSContext* ctx1;
+        /* Cooperative drain stop: leave the remaining jobs pending so no
+         * host trampoline runs after the app began shutting down. */
+        if (qjs_drain_stop_requested()) break;
         int rc = JS_ExecutePendingJob(rt, &ctx1);
         if (rc == 0) break;
         if (rc < 0) {
@@ -236,6 +270,9 @@ int qjs_execute_pending_jobs_capped(JSContext* ctx, int max_jobs) {
     int executed = 0;
     for (;;) {
         JSContext* ctx1;
+        /* Cooperative drain stop: leave the remaining jobs pending so no
+         * host trampoline runs after the app began shutting down. */
+        if (qjs_drain_stop_requested()) break;
         int rc = JS_ExecutePendingJob(rt, &ctx1);
         if (rc == 0) break;
         if (rc < 0) {
