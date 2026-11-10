@@ -46951,7 +46951,7 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
         h = (uintptr_t)JS_VALUE_GET_PTR(key) * 3163;
         break;
     case JS_TAG_INT:
-        d = JS_VALUE_GET_INT(key) * 3163;
+        d = JS_VALUE_GET_INT(key);
         goto hash_float64;
     case JS_TAG_FLOAT64:
         d = JS_VALUE_GET_FLOAT64(key);
@@ -46960,8 +46960,22 @@ static uint32_t map_hash_key(JSContext *ctx, JSValueConst key)
             d = JS_FLOAT64_NAN;
     hash_float64:
         u.d = d;
+        /* Numbers must hash by their float64 VALUE regardless of the
+           JSValue tag they carry: Map/Set keys use SameValueZero, so the
+           int-tagged 74881808 (e.g. parseInt) and the float64-tagged
+           74881808.0 (e.g. FBXLoader getInt64 arithmetic, which returns
+           integral doubles through __JS_NewFloat64) are the SAME key and
+           must collide into the same hash bucket. Hashing the int case as
+           int*3163 and mixing the key's own tag below split equal numbers
+           across buckets: map_find_record only scans the one bucket for
+           the lookup key's hash, so every get/has/forEach missed (V8
+           parity bug; port of upstream quickjs master's map_hash_key
+           invariant to the 2024-01-13 hash layout). NaN is normalized
+           above, and -0.0 keys are normalized to +0 in map_normalize_key,
+           so equal float64 bit patterns still mean equal keys. */
         h = (u.u32[0] ^ u.u32[1]) * 3163;
-        break;
+        h ^= JS_TAG_FLOAT64;
+        return h;
     default:
         h = 0; /* XXX: bignum support */
         break;
