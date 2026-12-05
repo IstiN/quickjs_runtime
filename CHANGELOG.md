@@ -1,3 +1,14 @@
+# 0.4.10
+
+- **Fix Windows (MSVC) build of the native bridge**: 0.4.9 introduced GCC/Clang
+  builtins (`__atomic_store_n`, `__atomic_load_n`, `__sync_fetch_and_add`) in
+  `quickjs_bridge.c` for the drain-stop flag and host-callback tables — MSVC has
+  no `__atomic_*` builtins (error C2065 `__ATOMIC_RELEASE`) and no
+  `__sync_fetch_and_add`. All six sites now go through `QJS_ATOMIC_*` macros:
+  Interlocked* intrinsics under `_MSC_VER` (full barriers — stronger than the
+  acquire/release used elsewhere, so sound), unchanged GCC/Clang builtins
+  otherwise. GCC/Clang codegen is byte-identical.
+
 # 0.4.9
 
 - **Fix the app-exit SIGABRT during pending-job drains**: `DLRT_GetFfiCallbackMetadata`
