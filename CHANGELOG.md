@@ -1,5 +1,9 @@
 # 0.4.10
 
+- **Fix the Android bionic link**: Android's NDK has no separate
+  `libpthread.so` (bionic provides pthread entry points in libc), so the
+  upstream `-lpthread` link flag cannot resolve. Link `m` + `dl` on Android
+  (like the vendored fork), keep `pthread` on desktop platforms.
 - **Fix Windows (MSVC) build of the native bridge**: 0.4.9 introduced GCC/Clang
   builtins (`__atomic_store_n`, `__atomic_load_n`, `__sync_fetch_and_add`) in
   `quickjs_bridge.c` for the drain-stop flag and host-callback tables — MSVC has

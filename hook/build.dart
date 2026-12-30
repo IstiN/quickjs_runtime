@@ -54,13 +54,14 @@ void main(List<String> args) async {
                 '@rpath/libquickjs_bridge.dylib',
               ],
             ],
-      libraries: isWindows
-          ? const []
-          : [
-              'm',
-              'pthread',
-              if (os == OS.linux || os == OS.android) 'dl',
-            ],
+      libraries: switch (os) {
+        OS.windows => const [],
+        // Android's bionic libc provides pthread entry points; the NDK has
+        // no separate libpthread.so, so upstream's `-lpthread` cannot link.
+        OS.android => const ['m', 'dl'],
+        // Keep pthread on desktop platforms, and dl only where it exists.
+        _ => ['m', 'pthread', if (os == OS.linux) 'dl'],
+      },
       optimizationLevel: OptimizationLevel.o2,
     );
     await builder.run(input: input, output: output);
